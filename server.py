@@ -1,4 +1,5 @@
 import socket
+import threading
 import os
 
 from urllib.parse import unquote
@@ -79,7 +80,28 @@ def handle_request(method, path): # ayristirilmis istegi alıp dogru cevabi uret
     ext = os.path.splitext(full)[1].lower()  # uzantıyı alip kücük harfe donusturuyoruz
     ctype = MIME.get(ext, "application/octet-stream") # uzantıya karşılık gelen Content-Type'ı sözlükten alıyoruz,
                                                                             #bulunamazsa varsayılanı kullan
-    return make_response (200, body, ctype, head_only=(method=="HEAD") )    
+    return make_response (200, body, ctype, head_only=(method=="HEAD") )   
+
+def handle_client(conn, addr): # her istemci için ayri thread'de calisir
+    try:
+        conn.settimeout(10)   # 10 sn veri gelmezse vazgec
+        raw = read_request(conn)
+        if not raw:
+            return 
+        parsed = parse_request(raw)
+        print(addr, parsed)
+        if parsed is None:
+            conn.sendall(make_response(400, b"<h1> Bad Request! </h1>"))
+        else:
+            method, path, version = parsed
+            conn.sendall(handle_request(method,path))
+    except (socket.timeout, ConnectionError) as e:   # zaman asimi veya ani kopma
+        print(addr, "baglanti hatasi", e)
+    except Exception as e:                          # beklenmeyen hata sunucuyu cokertmesin
+        print(addr, "hata", e)   
+    finally:
+        conn.close()                                #ne olursa olsun baglantiyi kapat
+
 
 def main():
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)             # IPv4 ,TCP Bağlantı ayarları
@@ -95,16 +117,5 @@ def main():
         except socket.timeout:
             continue                                       
         
-        raw = read_request(conn)
-        parsed= parse_request(raw)
-        print(addr, parsed)
-        
-        if parsed is None:
-            conn.sendall(make_response(400, b"<h1> 400 Bad Request! </h1>"))
-        else:
-            method, path, version = parsed
-            conn.sendall(handle_request(method,path))
-        
-        conn.close()                                                    # Baglantiyi kapatir
-
+        threading.Thread(target=handle_client, args=(conn, addr), daemon=True).start() # handle_client fonksiyonunu ayri bir is parcaciginda calistirir
 main()
